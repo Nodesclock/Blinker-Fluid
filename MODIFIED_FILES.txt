@@ -49,9 +49,9 @@ content/shell/app/ios/resources/artwork/BlinkerFluidHavocBanner.jpg
 content/shell/app/ios/resources/artwork/New Project 20 [0B9169A].png
 content/shell/app/ios/resources/artwork/New Project 20 [0FD17FC].png
 content/shell/app/ios/resources/artwork/RTXon.png
-content/shell/app/ios/resources/artwork/RTXпідори.png
-content/shell/app/ios/resources/artwork/faggotlogo2-1254.png
-content/shell/app/ios/resources/artwork/faglogo-1080.png
+content/shell/app/ios/resources/artwork/RTX-variant.png
+content/shell/app/ios/resources/artwork/blinker-logo-1254.png
+content/shell/app/ios/resources/artwork/blinker-logo-1080.png
 content/shell/app/ios/resources/icons/AppIcon60x60@2x.png
 content/shell/app/ios/resources/icons/AppIcon60x60@3x.png
 content/shell/app/ios/resources/icons/AppIcon76x76@2x.png
