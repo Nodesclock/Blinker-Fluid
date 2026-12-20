@@ -145,7 +145,10 @@ void SetOptionalButton(Gamepad& pad,
 
 GameControllerGamepad::GameControllerGamepad(GCController* controller)
     : controller_(controller) {
-  GCDeviceHaptics* haptics = controller_.haptics;
+  GCDeviceHaptics* haptics = nil;
+  if (@available(iOS 14.0, tvOS 14.0, macOS 11.0, *)) {
+    haptics = controller_.haptics;
+  }
   if (haptics == nil) {
     return;
   }
@@ -185,9 +188,9 @@ GameControllerGamepad::GameControllerGamepad(GCController* controller)
     return engine;
   };
 
-  bool has_trigger_rumble = [controller.haptics.supportedLocalities
+  bool has_trigger_rumble = [haptics.supportedLocalities
                                 containsObject:GCHapticsLocalityLeftTrigger] &&
-                            [controller.haptics.supportedLocalities
+                            [haptics.supportedLocalities
                                 containsObject:GCHapticsLocalityRightTrigger];
 
   bool has_dual_rumble =
@@ -248,7 +251,11 @@ void GameControllerGamepad::UpdateState(Gamepad& pad) {
   BUTTON(BUTTON_INDEX_DPAD_RIGHT, extended_gamepad.dpad.right);
 
   BUTTON(BUTTON_INDEX_START, extended_gamepad.buttonMenu);
-  SetOptionalButton(pad, BUTTON_INDEX_META, extended_gamepad.buttonHome);
+  GCControllerButtonInput* home = nil;
+  if (@available(iOS 14.0, tvOS 14.0, macOS 11.0, *)) {
+    home = extended_gamepad.buttonHome;
+  }
+  SetOptionalButton(pad, BUTTON_INDEX_META, home);
   SetOptionalButton(pad, BUTTON_INDEX_BACK_SELECT,
                     extended_gamepad.buttonOptions);
   SetOptionalButton(pad, BUTTON_INDEX_LEFT_THUMBSTICK,
@@ -389,11 +396,15 @@ void GameControllerGamepad::InitializeStaticData(Gamepad& pad) {
   pad.connected = true;
 
   // Check for haptics support.
-  if (controller_.haptics) {
+  GCDeviceHaptics* haptics = nil;
+  if (@available(iOS 14.0, tvOS 14.0, macOS 11.0, *)) {
+    haptics = controller_.haptics;
+  }
+  if (haptics) {
     bool has_trigger_rumble =
-        [controller_.haptics.supportedLocalities
+        [haptics.supportedLocalities
             containsObject:GCHapticsLocalityLeftTrigger] &&
-        [controller_.haptics.supportedLocalities
+        [haptics.supportedLocalities
             containsObject:GCHapticsLocalityRightTrigger];
 
     if (has_trigger_rumble) {

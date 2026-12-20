@@ -345,9 +345,12 @@ NetworkChangeNotifierApple::CalculateConnectionType(
                      CTRadioAccessTechnologyeHRPD, nil];
   NSSet<NSString*>* technologies_4g =
       [NSSet setWithObjects:CTRadioAccessTechnologyLTE, nil];
-  NSSet<NSString*>* technologies_5g =
-      [NSSet setWithObjects:CTRadioAccessTechnologyNRNSA,
-                            CTRadioAccessTechnologyNR, nil];
+  // This runs on every cellular connection, including LTE-only devices.
+  NSSet<NSString*>* technologies_5g = nil;
+  if (@available(iOS 14.1, *)) {
+    technologies_5g = [NSSet setWithObjects:CTRadioAccessTechnologyNRNSA,
+                                            CTRadioAccessTechnologyNR, nil];
+  }
   int best_network = 0;
   for (NSString* service in service_current_radio_access_technology) {
     if (!service_current_radio_access_technology[service]) {

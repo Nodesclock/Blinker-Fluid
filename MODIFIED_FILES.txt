@@ -297,6 +297,7 @@ content/shell/renderer/shell_render_frame_observer.h
 content/test/BUILD.gn
 crypto/BUILD.gn
 crypto/apple/unexportable_key_apple.mm
+device/gamepad/game_controller_data_fetcher_mac.mm
 device/gamepad/game_controller_gamepad.mm
 gin/isolate_holder.cc
 gin/v8_platform_page_allocator.cc
