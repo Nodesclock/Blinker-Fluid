@@ -220,6 +220,11 @@ MIN_OS=14.0
 BUNDLE_ID=com.nodesclock.blinkerfluid
 ```
 
+To test the non-JIT Sideload package on iOS 13, use `MIN_OS=13.0` with
+`blink12` above. Keep the legacy build settings so the app includes the
+fallback icons. On iOS 13 the legacy graphics path disables WebGL, WebGPU
+and AVFoundation overlays. The main `blink15` build still requires iOS 14.
+
 > [!NOTE]
 > The legacy build turns off V8 pointer compression and shrinks PartitionAlloc's address-space reservations, because 1 GB devices cannot reserve the address space the main build uses. Sideloaded apps without the extended virtual addressing entitlement have the same limit, which is why they use this build too.
 

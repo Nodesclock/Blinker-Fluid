@@ -518,8 +518,15 @@ void BlinkScanGoogleAvatars(WebContents* contents) {
 }  // namespace content
 
 static UIImage* BlinkSystemImage(NSString* name) {
+  if (!name.length) {
+    return nil;
+  }
   if (@available(iOS 13.0, *)) {
-    return [UIImage systemImageNamed:name];
+    // Individual symbols such as applelogo can postdate SF Symbols itself.
+    UIImage* image = [UIImage systemImageNamed:name];
+    if (image) {
+      return image;
+    }
   }
   // На iOS 12 SF Symbols нема, збірка для нього везе їх готовими PNG. Крапки в
   // назві imageNamed прийняв би за розширення, тому в файлах підкреслення.
@@ -8865,6 +8872,12 @@ static UIImage* BlinkIdentityIcon(int identity) {
   }
 }
 
+// BlinkListVC uses NSNull to keep rows aligned when an icon is unavailable.
+static id BlinkIdentityRowImage(int identity) {
+  id image = BlinkIdentityIcon(identity);
+  return image ?: [NSNull null];
+}
+
 // Значок Secure DNS: глобус із замочком. Системний network має криві меридіани,
 // а звичайний globe уже стоїть біля мов. Малюється шаблоном, тож бере колір теми.
 static UIImage* BlinkSecureDnsIcon() {
@@ -9049,7 +9062,7 @@ typedef NS_ENUM(NSInteger, BlinkSettingsRow) {
     [titleColors addObject:color];
     id image = [NSNull null];
     if (row == BlinkSettingsRowIdentity) {
-      image = BlinkIdentityIcon(BlinkCurrentIdentity());
+      image = BlinkIdentityRowImage(BlinkCurrentIdentity());
     } else if (row == BlinkSettingsRowSecureDNS) {
       image = BlinkSecureDnsIcon();
     }
@@ -10167,9 +10180,9 @@ typedef NS_ENUM(NSInteger, BlinkSettingsRow) {
     @"Same as Chrome on iPhone or iPad"
   ] mutableCopy];
   vc.rowImages = @[
-    BlinkIdentityIcon(content::kBlinkIdentityChromeAndroid),
-    BlinkIdentityIcon(content::kBlinkIdentitySafariIOS),
-    BlinkIdentityIcon(content::kBlinkIdentityChromeIOS)
+    BlinkIdentityRowImage(content::kBlinkIdentityChromeAndroid),
+    BlinkIdentityRowImage(content::kBlinkIdentitySafariIOS),
+    BlinkIdentityRowImage(content::kBlinkIdentityChromeIOS)
   ];
   vc.checkedRows = [NSIndexSet indexSetWithIndex:BlinkCurrentIdentity()];
   __weak BlinkListVC* weakList = vc;
@@ -10198,7 +10211,7 @@ typedef NS_ENUM(NSInteger, BlinkSettingsRow) {
     NSMutableArray* settingsImages = [weakSettings.rowImages mutableCopy];
     if (BlinkSettingsRowIdentity < (NSInteger)settingsImages.count) {
       settingsImages[BlinkSettingsRowIdentity] =
-          BlinkIdentityIcon(static_cast<int>(row));
+          BlinkIdentityRowImage(static_cast<int>(row));
       weakSettings.rowImages = settingsImages;
     }
     [weakList.tableView reloadData];

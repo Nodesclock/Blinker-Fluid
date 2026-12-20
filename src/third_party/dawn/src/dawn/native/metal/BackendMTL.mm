@@ -77,8 +77,10 @@ Backend::~Backend() = default;
 std::vector<Ref<PhysicalDeviceBase>> Backend::DiscoverPhysicalDevices(
     const UnpackedPtr<RequestAdapterOptions>& options) {
 #if DAWN_PLATFORM_IS(IOS)
-    // supportsFamily: нема до iOS 13, навіть коли лиш збираєм дані про GPU.
-    if (!@available(iOS 13.0, *)) {
+    if (@available(iOS 14.0, *)) {
+        // PhysicalDevice initialization reads MTLCommonCounterSetTimestamp and
+        // MTLCommonCounterTimestamp even when only enumerating adapters.
+    } else {
         return {};
     }
 #endif

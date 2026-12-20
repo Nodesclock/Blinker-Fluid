@@ -982,11 +982,13 @@ std::optional<int> ShellMainDelegate::BasicStartupComplete() {
     BLINKER_DIAGF("MEMBUDGET: device_ram=%lluMB gpu_mem=%sMB\n", static_cast<unsigned long long>(ram_mb), gpu_mem_mb);
   }
 
-  bool graphite_os = false;
-  if (__builtin_available(iOS 13.0, *)) {
-    graphite_os = true;
+  // Dawn probes Metal timestamp counters during adapter discovery. Keep iOS 13
+  // on the existing legacy graphics path, even on newer GPUs.
+  bool supports_dawn_metal = false;
+  if (__builtin_available(iOS 14.0, *)) {
+    supports_dawn_metal = true;
   }
-  if (!graphite_os ||
+  if (!supports_dawn_metal ||
       (BlinkIOSGpuSupportsGraphite && !BlinkIOSGpuSupportsGraphite())) {
     command_line.AppendSwitch(switches::kDisableSkiaGraphite);
     BLINKER_DIAG("GPUFAMILY: legacy OS or GPU, Skia Graphite disabled\n");
@@ -1001,7 +1003,7 @@ std::optional<int> ShellMainDelegate::BasicStartupComplete() {
 #endif
   // драйвер A8/A8X на iOS 12 падає на деяких renderbuffer у ANGLE Metal
   // композитинг лишається прискореним, WebGL не даємо
-  if (!__builtin_available(iOS 13.0, *)) {
+  if (!supports_dawn_metal) {
     command_line.AppendSwitch("disable-webgl");
     command_line.AppendSwitch("disable-webgpu");
     command_line.AppendSwitchASCII(
