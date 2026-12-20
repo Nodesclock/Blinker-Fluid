@@ -13,6 +13,15 @@
 @interface WebMenuRunner () <UIContextMenuInteractionDelegate>
 @end
 
+// Grouped select menus use +[UIMenu menuWithChildren:] (iOS 14+).
+// Use the same presentation style throughout the lifetime of a menu.
+static bool UseLegacySelectMenu() {
+  if (@available(iOS 14.0, *)) {
+    return false;
+  }
+  return true;
+}
+
 @implementation WebMenuRunner {
   // The UIView in which the popup menu will be displayed.
   UIView* __weak _view;
@@ -60,7 +69,7 @@
   _view = view;
   _elementBounds = bounds;
 
-  if (!@available(iOS 13.0, *)) {
+  if (UseLegacySelectMenu()) {
     _legacyMenuController =
         [UIAlertController alertControllerWithTitle:nil
                                             message:nil
@@ -114,7 +123,7 @@
 }
 
 - (void)dismissMenu {
-  if (!@available(iOS 13.0, *)) {
+  if (UseLegacySelectMenu()) {
     [_legacyMenuController dismissViewControllerAnimated:YES completion:nil];
     _legacyMenuController = nil;
     return;
@@ -123,7 +132,9 @@
 }
 
 - (void)dealloc {
-  [_view removeInteraction:_selectContextMenuInteraction];
+  if (_selectContextMenuInteraction) {
+    [_view removeInteraction:_selectContextMenuInteraction];
+  }
 }
 
 #pragma mark - UIContextMenuInteractionDelegate
@@ -181,7 +192,7 @@
 
 // Creates the native UIMenu object using the provided list of menu items.
 - (void)createMenu:(const std::vector<blink::mojom::MenuItemPtr>&)items {
-  if (!@available(iOS 13.0, *)) {
+  if (UseLegacySelectMenu()) {
     _legacyMenuItems = [NSMutableArray array];
     for (size_t i = 0; i < items.size(); ++i) {
       if (items[i]->type == blink::mojom::MenuItem::Type::kSeparator) {

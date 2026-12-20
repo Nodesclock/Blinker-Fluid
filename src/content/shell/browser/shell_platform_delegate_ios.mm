@@ -7019,10 +7019,8 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
                                    }];
       return;
     }
-    UIActivityViewController* share = [[UIActivityViewController alloc]
-        initWithActivityItems:@[ [NSURL fileURLWithPath:paths[i]] ]
-        applicationActivities:nil];
-    [weakSelf presentViewController:share animated:YES completion:nil];
+    // Use the visible presenter and its popover anchor on iPad.
+    [weakSelf shareFileAtPath:paths[i]];
   };
   vc.onDelete = ^(NSInteger i) {
     if (i < (NSInteger)paths.count) {

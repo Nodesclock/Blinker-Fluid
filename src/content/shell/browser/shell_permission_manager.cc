@@ -54,14 +54,24 @@ bool IsAllowlistedPermissionType(PermissionType permission) {
       return true;
 
     case PermissionType::MIDI:
+#if BUILDFLAG(IS_IOS)
+      // The CoreMIDI backend uses MIDIInputPortCreateWithProtocol (iOS 14+).
+      if (__builtin_available(iOS 14.0, *)) {
+        return !base::FeatureList::IsEnabled(blink::features::kBlockMidiByDefault);
+      }
+      return false;
+#else
       if (base::FeatureList::IsEnabled(blink::features::kBlockMidiByDefault)) {
         return false;
       }
       return true;
+#endif
     case PermissionType::MIDI_SYSEX:
     case PermissionType::NOTIFICATIONS:
     case PermissionType::PROTECTED_MEDIA_IDENTIFIER:
     case PermissionType::PERSISTENT_STORAGE:
+      // Microphone access must never grant these unrelated permissions.
+      return false;
     case PermissionType::AUDIO_CAPTURE:
 #if BUILDFLAG(IS_IOS)
       return BlinkIOSSystemPermissionStatus(1) != 0;

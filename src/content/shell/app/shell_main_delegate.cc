@@ -1006,11 +1006,15 @@ std::optional<int> ShellMainDelegate::BasicStartupComplete() {
   if (!supports_dawn_metal) {
     command_line.AppendSwitch("disable-webgl");
     command_line.AppendSwitch("disable-webgpu");
+    // Test 3: avoid overlapping script streaming tasks on iOS 13. This
+    // changes compilation scheduling, not the V8 heap or allocator limits.
+    std::string disabled = "WebGPUService,avfoundation-overlays,"
+                           "overlay-fullscreen-video,BackForwardCache";
+    if (__builtin_available(iOS 13.0, *)) {
+      disabled += ",ScriptStreaming";
+    }
     command_line.AppendSwitchASCII(
-        "disable-features",
-        "WebGPUService,avfoundation-overlays,overlay-fullscreen-video,"
-        "BackForwardCache" +
-            legacy_disabled);
+        "disable-features", disabled + legacy_disabled);
     BLINKER_DIAG(
         "GPUFAMILY: legacy WebGL/WebGPU and black-screen AV video overlays disabled\n");
   } else {
