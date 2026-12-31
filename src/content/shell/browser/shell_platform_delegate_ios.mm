@@ -882,6 +882,22 @@ UIColor* BlinkLabelColor() {
   }
   return UIColor.blackColor;
 }
+// Match the window appearance, including changes while a sheet is open.
+static UIColor* BlinkSurfaceGray(CGFloat light, CGFloat dark) {
+  if (BlinkPrivateSession()) {
+    return [UIColor colorWithWhite:dark alpha:1];
+  }
+  if (@available(iOS 13.0, *)) {
+    return [UIColor colorWithDynamicProvider:^UIColor*(UITraitCollection* traits) {
+      BOOL isDark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
+      return [UIColor colorWithWhite:isDark ? dark : light alpha:1];
+    }];
+  }
+  BOOL useLight = [[NSUserDefaults standardUserDefaults]
+      integerForKey:@"BlinkAppearance"] == UIUserInterfaceStyleLight;
+  return [UIColor colorWithWhite:useLight ? light : dark alpha:1];
+}
+
 UIColor* BlinkerTorColor() {
   return [UIColor colorWithRed:159 / 255.0
                          green:102 / 255.0
@@ -1937,6 +1953,21 @@ content::Shell* KeyWindowShell() {
   return nullptr;
 }
 
+content::Shell* TabToKeepDuringDiscard() {
+  if (auto* key = KeyWindowShell()) {
+    return key;
+  }
+  // The visible tab can lose key status during an app switch.
+  const auto tabs = content::Shell::windows();
+  for (content::Shell* tab : tabs) {
+    UIWindow* window = tab->window().Get();
+    if (window && !window.hidden) {
+      return tab;
+    }
+  }
+  return tabs.empty() ? nullptr : tabs.front().get();
+}
+
 }  // namespace
 
 namespace {
@@ -2110,10 +2141,7 @@ extern "C" void BlinkNoteTabActivated(content::Shell* shell) {
 extern "C" void BlinkDiscardIdleBackgroundTabs(void) {
   std::map<content::Shell*, double>& times = TabLastActiveTime();
   const double now = CFAbsoluteTimeGetCurrent();
-  content::Shell* keep = KeyWindowShell();
-  if (!keep && !content::Shell::windows().empty()) {
-    keep = content::Shell::windows().front();
-  }
+  content::Shell* keep = TabToKeepDuringDiscard();
 
   // Викидаєм записи закритих вкладок, щоб не розіменувати звільнений Shell.
   std::map<content::Shell*, double> live;
@@ -2170,13 +2198,8 @@ extern "C" void BlinkDiscardBackgroundTabs(content::Shell* keep) {
   }
   // Без `keep` лишається видима вкладка. З першою в списку посилання, відкрите
   // у фоні, перезавантажувало сторінку, на якій людина лишилась.
-  if (!keep) {
-    keep = KeyWindowShell();
-  }
-  if (!keep) {
-    keep = content::Shell::windows().front();
-  }
-  BlinkDiscardBackgroundTabsExcept(keep, /*proactive=*/true);
+  BlinkDiscardBackgroundTabsExcept(keep ? keep : TabToKeepDuringDiscard(),
+                                   /*proactive=*/true);
 }
 
 // Тиск пам'яті. Тут поріг кількості вкладок не діє, бо інакше jetsam вб'є всі
@@ -2185,19 +2208,8 @@ extern "C" void BlinkDiscardBackgroundTabsUnderPressure(void) {
   if (content::Shell::windows().size() < 2) {
     return;
   }
-  content::Shell* keep = nullptr;
-  for (content::Shell* candidate : content::Shell::windows()) {
-    UIWindow* window = candidate->window().Get();
-    if (window && window.isKeyWindow) {
-      keep = candidate;
-      break;
-    }
-  }
-  if (!keep) {
-    keep = content::Shell::windows().front();
-  }
   BLINKER_DIAG("TAB_LIFECYCLE: memory pressure -> shedding background tabs");
-  BlinkDiscardBackgroundTabsExcept(keep, /*proactive=*/false);
+  BlinkDiscardBackgroundTabsExcept(TabToKeepDuringDiscard(), /*proactive=*/false);
 }
 
 // Перед window.close(). Якщо закривається вкладка ключового вікна, спершу
@@ -2850,9 +2862,9 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
       self.navigationItem.rightBarButtonItem = add;
     }
   }
-  UIColor* bg = [UIColor colorWithWhite:0.09 alpha:1.0];
+  UIColor* bg = BlinkSurfaceGray(1, 0.09);
   self.tableView.backgroundColor = bg;
-  self.tableView.separatorColor = [UIColor colorWithWhite:0.22 alpha:1.0];
+  self.tableView.separatorColor = BlinkSurfaceGray(0.84, 0.22);
   // Рядок росте під опис, тож довгий текст переноситься одним розміром, а не
   // стискається і не обрізається трьома крапками.
   if (self.isTabList) {
@@ -2882,7 +2894,7 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
     label = [[UILabel alloc] init];
     label.numberOfLines = 0;
     label.font = [UIFont systemFontOfSize:13];
-    label.textColor = [UIColor colorWithWhite:0.58 alpha:1.0];
+    label.textColor = BlinkSurfaceGray(0.38, 0.58);
     [header addSubview:label];
   }
   label.text = BlinkL(self.headerNote);
@@ -3020,10 +3032,9 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
     UILabel* label = header.textLabel;
     label.adjustsFontSizeToFitWidth = YES;
     label.minimumScaleFactor = 0.7;
-    // Список завжди темний, а iOS 12 без темної теми малює світлу смугу.
-    label.textColor = [UIColor colorWithWhite:0.58 alpha:1.0];
+    label.textColor = BlinkSurfaceGray(0.38, 0.58);
     UIView* background = [[UIView alloc] init];
-    background.backgroundColor = [UIColor colorWithWhite:0.09 alpha:1.0];
+    background.backgroundColor = BlinkSurfaceGray(1, 0.09);
     header.backgroundView = background;
   }
 }
@@ -3035,12 +3046,12 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
     c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
                                reuseIdentifier:@"c"];
   }
-  c.backgroundColor = [UIColor colorWithWhite:0.09 alpha:1.0];
+  c.backgroundColor = BlinkSurfaceGray(1, 0.09);
   const BOOL translate = !self.literalRows && !self.isTabList;
   c.textLabel.text = translate ? BlinkL(self.titles[row]) : self.titles[row];
   c.textLabel.numberOfLines = self.isTabList ? 1 : 2;
   c.textLabel.adjustsFontSizeToFitWidth = NO;
-  UIColor* titleColor = UIColor.whiteColor;
+  UIColor* titleColor = BlinkSurfaceGray(0.08, 1);
   if (row < (NSInteger)self.titleColors.count &&
       [self.titleColors[row] isKindOfClass:[UIColor class]]) {
     titleColor = self.titleColors[row];
@@ -3050,7 +3061,7 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
   NSString* subtitle =
       (row < (NSInteger)self.subtitles.count) ? self.subtitles[row] : @"";
   c.detailTextLabel.text = translate ? BlinkL(subtitle) : subtitle;
-  c.detailTextLabel.textColor = [UIColor colorWithWhite:0.58 alpha:1.0];
+  c.detailTextLabel.textColor = BlinkSurfaceGray(0.38, 0.58);
   c.detailTextLabel.font = [UIFont systemFontOfSize:13];
   c.detailTextLabel.adjustsFontSizeToFitWidth = NO;
   // Адреса лишається одним рядком з обрізанням, речення переноситься.
@@ -3074,7 +3085,7 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
     c.imageView.image = nil;
   }
   UIView* sel = [[UIView alloc] init];
-  sel.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1.0];
+  sel.backgroundColor = BlinkSurfaceGray(0.90, 0.18);
   c.selectedBackgroundView = sel;
   c.selectionStyle = [self.disabledRows containsIndex:row]
                          ? UITableViewCellSelectionStyleNone
@@ -3172,7 +3183,7 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
 - (void)viewDidLoad {
   [super viewDidLoad];
   self.title = BlinkL(self.folderMode ? @"New Folder" : @"New Bookmark");
-  self.view.backgroundColor = [UIColor colorWithWhite:0.09 alpha:1];
+  self.view.backgroundColor = BlinkSurfaceGray(1, 0.09);
   self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc]
       initWithBarButtonSystemItem:UIBarButtonSystemItemSave
                            target:self
@@ -3207,11 +3218,11 @@ extern "C" void BlinkOverscrollPull(float pull_points, bool allowed) {
 - (UITextField*)fieldWithPlaceholder:(NSString*)placeholder {
   UITextField* field = [[UITextField alloc] init];
   field.placeholder = placeholder;
-  field.textColor = UIColor.whiteColor;
-  field.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1];
+  field.textColor = BlinkSurfaceGray(0.08, 1);
+  field.backgroundColor = BlinkSurfaceGray(0.95, 0.15);
   field.layer.cornerRadius = 12;
   field.layer.borderWidth = 1;
-  field.layer.borderColor = [UIColor colorWithWhite:0.25 alpha:1].CGColor;
+  field.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.25].CGColor;
   field.autocapitalizationType = UITextAutocapitalizationTypeNone;
   field.autocorrectionType = UITextAutocorrectionTypeNo;
   UIView* pad = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 1)];
@@ -3259,6 +3270,14 @@ static UIColor* BlinkMonogramColor(NSString* seed) {
                          alpha:1.0];
 }
 
+static NSString* BlinkMonogramLetter(NSString* title, NSString* fallback) {
+  if (!title.length) {
+    return fallback;
+  }
+  NSRange first = [title rangeOfComposedCharacterSequenceAtIndex:0];
+  return [[title substringWithRange:first] uppercaseString];
+}
+
 // Одноколірна копія шаблонного значка. imageWithTintColor є лише з iOS 13.
 static UIImage* BlinkTintedImage(UIImage* image, UIColor* color) {
   if (!image) {
@@ -3290,9 +3309,7 @@ static UIImage* BlinkMonogramImage(NSString* title, CGFloat side) {
     UIGraphicsEndImageContext();
     return neutral;
   }
-  NSString* letter = title.length
-                         ? [[title substringToIndex:1] uppercaseString]
-                         : @"?";
+  NSString* letter = BlinkMonogramLetter(title, @"?");
   UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
   [BlinkMonogramColor(title) setFill];
   [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side)
@@ -3341,7 +3358,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
     self.contentView.backgroundColor = UIColor.clearColor;
     self.contentView.clipsToBounds = NO;
     _shadowView = [[UIView alloc] init];
-    _shadowView.backgroundColor = [UIColor colorWithWhite:0.1 alpha:1];
+    _shadowView.backgroundColor = BlinkSurfaceGray(1, 0.1);
     _shadowView.layer.cornerRadius = 18;
     _shadowView.layer.shadowColor = UIColor.blackColor.CGColor;
     _shadowView.layer.shadowOpacity = 0.35;
@@ -3353,7 +3370,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
     _preview = [[UIImageView alloc] init];
     _preview.contentMode = UIViewContentModeScaleAspectFill;
     _preview.clipsToBounds = YES;
-    _preview.backgroundColor = [UIColor colorWithWhite:0.1 alpha:1];
+    _preview.backgroundColor = BlinkSurfaceGray(1, 0.1);
     _preview.layer.cornerRadius = 18;
     _preview.layer.borderWidth = 0.5;
     _preview.layer.borderColor = [UIColor colorWithWhite:0.3 alpha:1].CGColor;
@@ -3363,14 +3380,14 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
     _placeholderLetter = [[UILabel alloc] init];
     _placeholderLetter.font = [UIFont systemFontOfSize:44
                                                 weight:UIFontWeightSemibold];
-    _placeholderLetter.textColor = [UIColor colorWithWhite:0.32 alpha:1];
+    _placeholderLetter.textColor = BlinkSurfaceGray(0.45, 0.32);
     _placeholderLetter.textAlignment = NSTextAlignmentCenter;
     _faviconView = [[UIImageView alloc] init];
     _faviconView.layer.cornerRadius = 3.5;
     _faviconView.clipsToBounds = YES;
     _titleLabel = [[UILabel alloc] init];
     _titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-    _titleLabel.textColor = UIColor.whiteColor;
+    _titleLabel.textColor = BlinkSurfaceGray(0.08, 1);
     _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     _stateBadge = [[UIImageView alloc] init];
     _stateBadge.tintColor = UIColor.whiteColor;
@@ -3467,8 +3484,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   const BOOL hasImage = preview.size.width > 0;
   self.preview.image = hasImage ? preview : nil;
   self.placeholderLetter.hidden = hasImage;
-  self.placeholderLetter.text =
-      title.length ? [[title substringToIndex:1] uppercaseString] : @"";
+  self.placeholderLetter.text = BlinkMonogramLetter(title, @"");
   // Приспана вкладка ще не завантажена, тож її знімок тьмяніший.
   self.preview.alpha = state == BlinkTabStateSleeping ? 0.55 : 1.0;
   self.preview.layer.borderWidth = current ? 2.5 : 0.5;
@@ -3526,7 +3542,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
 - (void)viewDidLoad {
   [super viewDidLoad];
   self.title = BlinkL(@"Tabs");
-  UIColor* background = [UIColor colorWithWhite:0.055 alpha:1];
+  UIColor* background = BlinkSurfaceGray(0.95, 0.055);
   self.view.backgroundColor = background;
   self.collectionView = [[UICollectionView alloc] initWithFrame:CGRectZero
                                            collectionViewLayout:_layout];
@@ -3546,10 +3562,10 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
 
   UIView* bar = [[UIView alloc] init];
   bar.translatesAutoresizingMaskIntoConstraints = NO;
-  bar.backgroundColor = [UIColor colorWithWhite:0.09 alpha:1];
+  bar.backgroundColor = BlinkSurfaceGray(1, 0.09);
   UIView* line = [[UIView alloc] init];
   line.translatesAutoresizingMaskIntoConstraints = NO;
-  line.backgroundColor = [UIColor colorWithWhite:0.2 alpha:1];
+  line.backgroundColor = BlinkSurfaceGray(0.82, 0.2);
   [bar addSubview:line];
   [self.view addSubview:bar];
 
@@ -3570,7 +3586,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   UIButton* done = [UIButton buttonWithType:UIButtonTypeSystem];
   [done setTitle:BlinkL(@"Done") forState:UIControlStateNormal];
   done.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-  [done setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+  [done setTitleColor:BlinkSurfaceGray(0.08, 1) forState:UIControlStateNormal];
   done.translatesAutoresizingMaskIntoConstraints = NO;
   [done addTarget:self action:@selector(done) forControlEvents:UIControlEventTouchUpInside];
   [bar addSubview:_privateIcon];
@@ -3932,8 +3948,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   for (NSDictionary* link in links) {
     UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
     NSString* title = link[@"title"] ?: BlinkL(@"Site");
-    NSString* initial =
-        title.length ? [[title substringToIndex:1] uppercaseString] : @"•";
+    NSString* initial = BlinkMonogramLetter(title, @"•");
     button.backgroundColor = UIColor.clearColor;
     button.accessibilityIdentifier = link[@"url"];
     button.tag = index++;
@@ -6805,29 +6820,8 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
 }
 
 - (void)showBookmarks {
-  [self showBookmarksAtPath:@[] title:BlinkL(@"Bookmarks")];
-}
-
-- (NSMutableArray*)bookmarkItemsInRoot:(NSMutableArray*)root
-                                  path:(NSArray<NSNumber*>*)path {
-  NSMutableArray* items = root;
-  for (NSNumber* component in path) {
-    NSInteger index = component.integerValue;
-    if (index < 0 || index >= (NSInteger)items.count) {
-      return nil;
-    }
-    NSMutableDictionary* folder = items[index];
-    if (![folder isKindOfClass:NSMutableDictionary.class]) {
-      return nil;
-    }
-    NSMutableArray* children = folder[@"children"];
-    if (![children isKindOfClass:NSMutableArray.class]) {
-      children = [NSMutableArray array];
-      folder[@"children"] = children;
-    }
-    items = children;
-  }
-  return items;
+  NSMutableArray* root = [self bookmarks];
+  [self showBookmarkItems:root root:root title:BlinkL(@"Bookmarks") onChange:nil];
 }
 
 - (void)saveBookmarks:(NSArray*)bookmarks {
@@ -6835,12 +6829,10 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
                                             forKey:@"BlinkBookmarks"];
 }
 
-- (void)showBookmarksAtPath:(NSArray<NSNumber*>*)path title:(NSString*)title {
-  NSMutableArray* root = [self bookmarks];
-  NSMutableArray* bms = [self bookmarkItemsInRoot:root path:path];
-  if (!bms) {
-    return;
-  }
+- (void)showBookmarkItems:(NSMutableArray*)bms
+                     root:(NSMutableArray*)root
+                    title:(NSString*)title
+                 onChange:(void (^)(NSUInteger))onChange {
   BlinkListVC* vc = [[BlinkListVC alloc] init];
   vc.literalRows = YES;
   vc.title = title;
@@ -6862,26 +6854,39 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
   }
   vc.imageNames = icons;
   __weak ContentShellWindowDelegate* weakSelf = self;
+  __weak BlinkListVC* weakBookmarksVC = vc;
   vc.onSelect = ^(NSInteger i) {
     if (i >= (NSInteger)bms.count) {
       return;
     }
     NSDictionary* item = bms[i];
-    if ([item[@"children"] isKindOfClass:NSArray.class]) {
-      [weakSelf showBookmarksAtPath:[path arrayByAddingObject:@(i)]
-                              title:item[@"title"] ?: @"Folder"];
+    NSMutableArray* children = item[@"children"];
+    if ([children isKindOfClass:NSMutableArray.class]) {
+      [weakSelf showBookmarkItems:children
+                            root:root
+                           title:item[@"title"] ?: @"Folder"
+                        onChange:^(NSUInteger count) {
+        weakBookmarksVC.subtitles[i] = [NSString stringWithFormat:
+            BlinkL(@"%lu items"), (unsigned long)count];
+        [weakBookmarksVC.tableView reloadData];
+      }];
     } else {
       [weakSelf loadURLString:item[@"url"] ?: @""];
       [weakSelf dismissViewControllerAnimated:YES completion:nil];
     }
   };
+  void (^save)(void) = ^{
+    [weakSelf saveBookmarks:root];
+    if (onChange) {
+      onChange(bms.count);
+    }
+  };
   vc.onDelete = ^(NSInteger i) {
     if (i < (NSInteger)bms.count) {
       [bms removeObjectAtIndex:i];
-      [weakSelf saveBookmarks:root];
+      save();
     }
   };
-  __weak BlinkListVC* weakBookmarksVC = vc;
   vc.onAdd = ^{
     BlinkListVC* chooser = [[BlinkListVC alloc] init];
     chooser.title = BlinkL(@"Add");
@@ -6911,7 +6916,7 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
                          mutableCopy]
                    : [@{@"title" : name, @"url" : url} mutableCopy];
         [bms addObject:item];
-        [weakSelf saveBookmarks:root];
+        save();
         [weakBookmarksVC.titles addObject:name];
         [weakBookmarksVC.subtitles addObject:folder ? [NSString stringWithFormat:BlinkL(@"%lu items"), 0ul] : url];
         NSMutableArray* updated = [weakBookmarksVC.imageNames mutableCopy];
