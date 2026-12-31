@@ -6824,29 +6824,8 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
 }
 
 - (void)showBookmarks {
-  [self showBookmarksAtPath:@[] title:BlinkL(@"Bookmarks")];
-}
-
-- (NSMutableArray*)bookmarkItemsInRoot:(NSMutableArray*)root
-                                  path:(NSArray<NSNumber*>*)path {
-  NSMutableArray* items = root;
-  for (NSNumber* component in path) {
-    NSInteger index = component.integerValue;
-    if (index < 0 || index >= (NSInteger)items.count) {
-      return nil;
-    }
-    NSMutableDictionary* folder = items[index];
-    if (![folder isKindOfClass:NSMutableDictionary.class]) {
-      return nil;
-    }
-    NSMutableArray* children = folder[@"children"];
-    if (![children isKindOfClass:NSMutableArray.class]) {
-      children = [NSMutableArray array];
-      folder[@"children"] = children;
-    }
-    items = children;
-  }
-  return items;
+  NSMutableArray* root = [self bookmarks];
+  [self showBookmarkItems:root root:root title:BlinkL(@"Bookmarks") onChange:nil];
 }
 
 - (void)saveBookmarks:(NSArray*)bookmarks {
@@ -6854,12 +6833,10 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
                                             forKey:@"BlinkBookmarks"];
 }
 
-- (void)showBookmarksAtPath:(NSArray<NSNumber*>*)path title:(NSString*)title {
-  NSMutableArray* root = [self bookmarks];
-  NSMutableArray* bms = [self bookmarkItemsInRoot:root path:path];
-  if (!bms) {
-    return;
-  }
+- (void)showBookmarkItems:(NSMutableArray*)bms
+                     root:(NSMutableArray*)root
+                    title:(NSString*)title
+                 onChange:(void (^)(NSUInteger))onChange {
   BlinkListVC* vc = [[BlinkListVC alloc] init];
   vc.literalRows = YES;
   vc.title = title;
@@ -6881,26 +6858,39 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
   }
   vc.imageNames = icons;
   __weak ContentShellWindowDelegate* weakSelf = self;
+  __weak BlinkListVC* weakBookmarksVC = vc;
   vc.onSelect = ^(NSInteger i) {
     if (i >= (NSInteger)bms.count) {
       return;
     }
     NSDictionary* item = bms[i];
-    if ([item[@"children"] isKindOfClass:NSArray.class]) {
-      [weakSelf showBookmarksAtPath:[path arrayByAddingObject:@(i)]
-                              title:item[@"title"] ?: @"Folder"];
+    NSMutableArray* children = item[@"children"];
+    if ([children isKindOfClass:NSMutableArray.class]) {
+      [weakSelf showBookmarkItems:children
+                            root:root
+                           title:item[@"title"] ?: @"Folder"
+                        onChange:^(NSUInteger count) {
+        weakBookmarksVC.subtitles[i] = [NSString stringWithFormat:
+            BlinkL(@"%lu items"), (unsigned long)count];
+        [weakBookmarksVC.tableView reloadData];
+      }];
     } else {
       [weakSelf loadURLString:item[@"url"] ?: @""];
       [weakSelf dismissViewControllerAnimated:YES completion:nil];
     }
   };
+  void (^save)(void) = ^{
+    [weakSelf saveBookmarks:root];
+    if (onChange) {
+      onChange(bms.count);
+    }
+  };
   vc.onDelete = ^(NSInteger i) {
     if (i < (NSInteger)bms.count) {
       [bms removeObjectAtIndex:i];
-      [weakSelf saveBookmarks:root];
+      save();
     }
   };
-  __weak BlinkListVC* weakBookmarksVC = vc;
   vc.onAdd = ^{
     BlinkListVC* chooser = [[BlinkListVC alloc] init];
     chooser.title = BlinkL(@"Add");
@@ -6930,7 +6920,7 @@ static NSAttributedString* BlinkUpdateInline(NSString* line,
                          mutableCopy]
                    : [@{@"title" : name, @"url" : url} mutableCopy];
         [bms addObject:item];
-        [weakSelf saveBookmarks:root];
+        save();
         [weakBookmarksVC.titles addObject:name];
         [weakBookmarksVC.subtitles addObject:folder ? [NSString stringWithFormat:BlinkL(@"%lu items"), 0ul] : url];
         NSMutableArray* updated = [weakBookmarksVC.imageNames mutableCopy];
