@@ -758,6 +758,31 @@ content::Shell* KeyWindowShell();
 int g_search_engine = 0;  // Google за замовчуванням.
 bool g_blink_app_unlocked = false;
 
+// Keep the built-in index stable even when a custom provider is active.
+static NSString* BlinkCustomSearchURL() {
+  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+  return [defaults boolForKey:@"BlinkUseCustomSearch"]
+             ? [defaults stringForKey:@"BlinkCustomSearchURL"] : nil;
+}
+
+static std::string BlinkExpandSearch(NSString* pattern, std::string_view query) {
+  std::string url = base::SysNSStringToUTF8(pattern);
+  const size_t marker = url.find("%s");
+  if (marker == std::string::npos ||
+      url.find("%s", marker + 2) != std::string::npos ||
+      url.find('?') >= marker || url.find('#') < marker ||
+      url.find_first_of(" \t\r\n") != std::string::npos) {
+    return {};
+  }
+  url.replace(marker, 2, base::EscapeQueryParamValue(std::string(query), true));
+  GURL parsed(url);
+  if (!parsed.is_valid() || !parsed.SchemeIs("https") || parsed.host().empty() ||
+      parsed.has_username() || parsed.has_password()) {
+    return {};
+  }
+  return parsed.spec();
+}
+
 // Чи це приватний сеанс. Контекст обирається раз на запуск, тож значення і тема
 // з нього не змінюються до перезапуску.
 // Тривалість і крива останнього сповіщення клавіатури, їх ставить вікно
@@ -1167,6 +1192,9 @@ std::string BlinkerSearchURLForQuery(std::string_view query) {
   const std::string from_extension = BlinkerExtensionSearchURL(query);
   if (!from_extension.empty()) {
     return from_extension;
+  }
+  if (NSString* pattern = BlinkCustomSearchURL()) {
+    return BlinkExpandSearch(pattern, query);
   }
   const SearchEngine& engine = kSearchEngines[g_search_engine];
   if (engine.query[0] == '\0') {
@@ -2528,6 +2556,7 @@ class BlinkFindObserver : public content::WebContentsObserver {
 @property(nonatomic, strong) UIButton* forwardButton;
 @property(nonatomic, strong) UIButton* reloadOrStopButton;
 @property(nonatomic, strong) UIButton* menuButton;
+@property(nonatomic, weak) UIAlertAction* saveSearchAction;
 @property(nonatomic, strong) UITextField* urlField;
 @property(nonatomic, strong) UIView* contentView;
 @property(nonatomic, strong) UIProgressView* loadingProgressView;
@@ -4317,7 +4346,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   // Цей запит іде через NSURLSession, який не знає про проксі браузера. Із
   // заданим проксі підказок немає, щоб не видати введене напряму.
   const BOOL proxied = BlinkNativeNetworkingBlocked();
-  if (!enabled || proxied || BlinkPrivateSession()) {
+  if (!enabled || proxied || BlinkPrivateSession() || BlinkCustomSearchURL()) {
     [self hideSuggestions];
     return;
   }
@@ -8497,6 +8526,64 @@ NSString* BlinkerExtensionURL(const std::string& id,
   [self presentSearchEngineMenu];
 }
 
+- (void)validateSearchAddress:(UITextField*)field {
+  NSString* url = [field.text stringByTrimmingCharactersInSet:
+      NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  self.saveSearchAction.enabled = !BlinkExpandSearch(url ?: @"", "x").empty();
+}
+
+- (void)editCustomSearch:(BlinkListVC*)chooser row:(NSInteger)row {
+  NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+  UIAlertController* editor = [UIAlertController
+      alertControllerWithTitle:BlinkL(@"Custom")
+                       message:BlinkL(@"Use an HTTPS address with %s for the search terms.")
+                preferredStyle:UIAlertControllerStyleAlert];
+  [editor addTextFieldWithConfigurationHandler:^(UITextField* field) {
+    field.placeholder = BlinkL(@"Name");
+    field.text = [defaults stringForKey:@"BlinkCustomSearchName"];
+  }];
+  [editor addTextFieldWithConfigurationHandler:^(UITextField* field) {
+    field.placeholder = @"https://example.org/search?q=%s";
+    field.text = [defaults stringForKey:@"BlinkCustomSearchURL"];
+    field.keyboardType = UIKeyboardTypeURL;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+  }];
+  [editor addAction:[UIAlertAction actionWithTitle:BlinkL(@"Cancel")
+                                            style:UIAlertActionStyleCancel
+                                          handler:nil]];
+  __weak UIAlertController* weakEditor = editor;
+  [editor addAction:[UIAlertAction actionWithTitle:BlinkL(@"Save")
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    NSCharacterSet* space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSString* name = [weakEditor.textFields.firstObject.text
+        stringByTrimmingCharactersInSet:space];
+    NSString* url = [weakEditor.textFields.lastObject.text
+        stringByTrimmingCharactersInSet:space];
+    GURL sample(BlinkExpandSearch(url ?: @"", "x"));
+    if (!sample.is_valid()) {
+      return;
+    }
+    if (!name.length) {
+      name = base::SysUTF8ToNSString(sample.host());
+    }
+    [defaults setObject:name forKey:@"BlinkCustomSearchName"];
+    [defaults setObject:url forKey:@"BlinkCustomSearchURL"];
+    [defaults setBool:YES forKey:@"BlinkUseCustomSearch"];
+    chooser.subtitles[row] = name;
+    chooser.subtitles[row + 1] = @"Off";
+    chooser.disabledRows = [NSIndexSet indexSetWithIndex:row + 1];
+    chooser.checkedRows = [NSIndexSet indexSetWithIndex:row];
+    [chooser.tableView reloadData];
+  }]];
+  UITextField* address = editor.textFields.lastObject;
+  self.saveSearchAction = editor.actions.lastObject;
+  [address addTarget:self action:@selector(validateSearchAddress:)
+     forControlEvents:UIControlEventEditingChanged];
+  [self validateSearchAddress:address];
+  [chooser presentViewController:editor animated:YES completion:nil];
+}
+
 - (void)presentSearchEngineMenu {
   BlinkListVC* vc = [[BlinkListVC alloc] init];
   vc.title = BlinkL(@"Search Engine");
@@ -8510,18 +8597,30 @@ NSString* BlinkerExtensionURL(const std::string& id,
   }
   // Підказки шлють введене пошуковику, тому перемикач поруч з вибором
   // пошуковика. В private вони вимкнені завжди.
-  const NSInteger suggestionsRow =
-      static_cast<NSInteger>(std::size(kSearchEngines));
+  const NSInteger customRow = vc.titles.count;
   NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+  [vc.titles addObject:@"Custom"];
+  [vc.subtitles addObject:[defaults stringForKey:@"BlinkCustomSearchName"] ?: @""];
+  const NSInteger suggestionsRow = vc.titles.count;
   const BOOL suggestionsOn =
       [defaults boolForKey:@"BlinkSearchSuggestions"];
   [vc.titles addObject:@"Search Suggestions"];
   [vc.subtitles addObject:suggestionsOn ? @"On for the start page" : @"Off"];
   vc.sectionTitles = @[ BlinkL(@"Search Engine"), @"START PAGE" ];
   vc.sectionStarts = @[ @0, @(suggestionsRow) ];
-  vc.checkedRows = [NSIndexSet indexSetWithIndex:g_search_engine];
+  BOOL custom = BlinkCustomSearchURL() != nil;
+  if (custom) {
+    vc.disabledRows = [NSIndexSet indexSetWithIndex:suggestionsRow];
+    vc.subtitles[suggestionsRow] = @"Off";
+  }
+  vc.checkedRows = [NSIndexSet indexSetWithIndex:(custom ? customRow : g_search_engine)];
   __weak BlinkListVC* weakChooser = vc;
+  __weak ContentShellWindowDelegate* weakSelf = self;
   vc.onSelect = ^(NSInteger row) {
+    if (row == customRow) {
+      [weakSelf editCustomSearch:weakChooser row:row];
+      return;
+    }
     if (row == suggestionsRow) {
       NSUserDefaults* d = [NSUserDefaults standardUserDefaults];
       const BOOL wasOn = [d boolForKey:@"BlinkSearchSuggestions"];
@@ -8534,6 +8633,10 @@ NSString* BlinkerExtensionURL(const std::string& id,
     if (row < 0 || row >= static_cast<NSInteger>(std::size(kSearchEngines))) {
       return;
     }
+    [defaults setBool:NO forKey:@"BlinkUseCustomSearch"];
+    weakChooser.disabledRows = nil;
+    weakChooser.subtitles[suggestionsRow] = [defaults boolForKey:@"BlinkSearchSuggestions"]
+        ? @"On for the start page" : @"Off";
     g_search_engine = static_cast<int>(row);
     [[NSUserDefaults standardUserDefaults] setInteger:row
                                                forKey:@"BlinkSearchEngine"];
@@ -8971,9 +9074,10 @@ typedef NS_ENUM(NSInteger, BlinkSettingsRow) {
                         : (st == UIUserInterfaceStyleLight ? BlinkL(@"Light")
                                                            : BlinkL(@"System"));
   [vc.titles addObject:BlinkL(@"Search Engine")];
-  [vc.subtitles
-      addObject:[NSString
-                    stringWithUTF8String:kSearchEngines[g_search_engine].name]];
+  NSString* customName = BlinkCustomSearchURL()
+      ? [d stringForKey:@"BlinkCustomSearchName"] : nil;
+  [vc.subtitles addObject:customName ?: [NSString stringWithUTF8String:
+      kSearchEngines[g_search_engine].name]];
   [vc.titles addObject:BlinkL(@"Appearance")];
   [vc.subtitles addObject:theme];
   [vc.titles addObject:BlinkL(@"Toolbar Position")];
