@@ -5439,6 +5439,22 @@
     "vi": "Đang lưu…",
     "zh": "正在保存…"
   },
+  "Use an HTTPS address with %s for the search terms.": {
+    "ar": "استخدم عنوان HTTPS وضع %s مكان كلمات البحث.",
+    "cs": "Použijte adresu HTTPS s %s místo hledaného výrazu.",
+    "de": "Verwende eine HTTPS-Adresse mit %s als Platzhalter für den Suchbegriff.",
+    "es": "Usa una dirección HTTPS con %s en lugar de los términos de búsqueda.",
+    "fr": "Utilisez une adresse HTTPS avec %s à la place des termes de recherche.",
+    "ja": "HTTPS アドレスを入力し、検索語の位置に %s を指定してください。",
+    "ko": "HTTPS 주소에서 검색어가 들어갈 자리에 %s를 입력하세요.",
+    "pl": "Użyj adresu HTTPS z %s w miejscu wyszukiwanej frazy.",
+    "ru": "Используйте адрес HTTPS с %s вместо поискового запроса.",
+    "sv": "Använd en HTTPS-adress med %s i stället för sökorden.",
+    "tr": "Arama terimleri yerine %s içeren bir HTTPS adresi kullanın.",
+    "uk": "Використовуйте адресу HTTPS із %s замість пошукового запиту.",
+    "vi": "Dùng địa chỉ HTTPS với %s thay cho từ khóa tìm kiếm.",
+    "zh": "请输入 HTTPS 地址，用 %s 代表搜索词。"
+  },
   "Search Engine": {
     "ar": "محرك البحث",
     "cs": "Vyhledávač",
