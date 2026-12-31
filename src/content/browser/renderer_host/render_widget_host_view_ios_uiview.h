@@ -13,6 +13,7 @@
 @class IOSExtendedTextInputTraits;
 
 #include "base/memory/weak_ptr.h"
+#include "content/browser/renderer_host/ios_ime_context.h"
 #include "content/browser/renderer_host/render_widget_host_impl.h"
 #include "content/browser/renderer_host/render_widget_host_view_ios.h"
 #include "third_party/blink/public/mojom/input/input_handler.mojom-forward.h"
@@ -55,6 +56,8 @@ inline constexpr CGFloat kInputAccessoryToolbarBottomMargin = 8;
   UIBarButtonItem* _previousAccessoryButton;
   UIBarButtonItem* _nextAccessoryButton;
   std::u16string _markedText;
+  std::optional<content::IOSImeContext> _imeContext;
+  int32_t _imeNode;
   std::optional<input::NativeWebKeyboardEvent> _currentKeyDownEvent;
   std::optional<gfx::Vector2dF> _viewOffsetDuringTouchSequence;
   CGFloat _keyboardHeight;

@@ -226,6 +226,7 @@ class CONTENT_EXPORT RenderWidgetHostViewIOS
                          const gfx::Range& replacement_range,
                          int selection_start,
                          int selection_end);
+  void BlinkSetEditableSelection(int start, int end);
   void ImeCommitText(const std::u16string& text,
                      const gfx::Range& replacement_range,
                      int relative_position);

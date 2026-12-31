@@ -44,8 +44,11 @@ NSData* GetDataWithTypeFromPasteboard(UIPasteboard* pasteboard,
 // Чужі застосунки кладуть текст під public.utf8-plain-text,
 // а не під public.plain-text який тут шукають
 NSString* GetPlainTextFromPasteboard(UIPasteboard* pasteboard) {
-  NSData* data = GetDataWithTypeFromPasteboard(
-      pasteboard, ClipboardFormatType::PlainTextType().ToNSString());
+  NSData* data = GetDataWithTypeFromPasteboard(pasteboard, @"public.utf8-plain-text");
+  if (!data) {
+    data = GetDataWithTypeFromPasteboard(
+        pasteboard, ClipboardFormatType::PlainTextType().ToNSString());
+  }
   if (data) {
     NSString* contents = [[NSString alloc] initWithData:data
                                                encoding:NSUTF8StringEncoding];
@@ -426,8 +429,7 @@ void ClipboardIOS::WritePortableAndPlatformRepresentations(
 
 void ClipboardIOS::WriteText(std::string_view text) {
   NSDictionary<NSString*, id>* text_item = @{
-    ClipboardFormatType::PlainTextType().ToNSString() :
-        base::SysUTF8ToNSString(text)
+    @"public.utf8-plain-text" : base::SysUTF8ToNSString(text)
   };
   [GetPasteboard() addItems:@[ text_item ]];
 }
@@ -437,7 +439,9 @@ void ClipboardIOS::WriteHTML(std::string_view markup,
   // We need to mark it as utf-8. (see crbug.com/40759159)
   std::string html_fragment_str("<meta charset='utf-8'>");
   html_fragment_str += markup;
-  NSString* html = base::SysUTF8ToNSString(html_fragment_str);
+  // Avoid advertising serialized markup as an NSString to string consumers.
+  NSData* html = [NSData dataWithBytes:html_fragment_str.data()
+                               length:html_fragment_str.size()];
 
   NSDictionary<NSString*, id>* html_item =
       @{ClipboardFormatType::HtmlType().ToNSString() : html};
