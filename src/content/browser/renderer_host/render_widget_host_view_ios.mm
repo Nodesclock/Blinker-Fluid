@@ -867,6 +867,12 @@ void RenderWidgetHostViewIOS::ImeSetComposition(
   }
 }
 
+void RenderWidgetHostViewIOS::BlinkSetEditableSelection(int start, int end) {
+  if (auto* handler = GetFrameWidgetInputHandlerForFocusedWidget()) {
+    handler->SetEditableSelectionOffsets(start, end);
+  }
+}
+
 void RenderWidgetHostViewIOS::ImeCommitText(const std::u16string& text,
                                             const gfx::Range& replacement_range,
                                             int relative_position) {

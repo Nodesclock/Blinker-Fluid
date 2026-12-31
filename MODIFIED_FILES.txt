@@ -28,6 +28,7 @@ content/browser/renderer_host/blinker_selection_overlay.mm
 content/browser/renderer_host/browser_compositor_ios.mm
 content/browser/renderer_host/ios_extended_text_input_traits.h
 content/browser/renderer_host/ios_extended_text_input_traits.mm
+content/browser/renderer_host/ios_ime_context.h
 content/browser/renderer_host/media/media_devices_manager.cc
 content/browser/renderer_host/render_widget_host_view_ios.h
 content/browser/renderer_host/render_widget_host_view_ios.mm

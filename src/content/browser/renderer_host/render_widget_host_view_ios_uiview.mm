@@ -17,6 +17,7 @@
 #include "components/input/web_input_event_builders_ios.h"
 #include "components/strings/grit/components_strings.h"
 #include "content/browser/renderer_host/ios_extended_text_input_traits.h"
+#include "content/browser/renderer_host/text_input_manager.h"
 #include "ui/accessibility/platform/browser_accessibility_manager.h"
 #include "ui/base/ime/text_input_flags.h"
 #include "ui/base/l10n/l10n_util_mac.h"
@@ -140,6 +141,7 @@ extern "C" bool BlinkerSelectionDragActive() {
 }
 - (instancetype)initWithRect:(CGRect)rect;
 - (CGRect)rect;
+@property(nonatomic) NSInteger textOffset;
 
 @end
 
@@ -147,6 +149,7 @@ extern "C" bool BlinkerSelectionDragActive() {
 - (instancetype)initWithRect:(CGRect)rect {
   if ((self = [super init])) {
     rect_ = rect;
+    _textOffset = NSNotFound;
   }
   return self;
 }
@@ -159,6 +162,8 @@ extern "C" bool BlinkerSelectionDragActive() {
 @interface BETextRange : UITextRange {
   CGRect start_;
   CGRect end_;
+  NSInteger from_;
+  NSInteger to_;
 }
 - (instancetype)initWithRegion:
     (const content::TextInputManager::SelectionRegion*)region;
@@ -170,6 +175,7 @@ extern "C" bool BlinkerSelectionDragActive() {
 - (instancetype)initWithRegion:
     (const content::TextInputManager::SelectionRegion*)region {
   if ((self = [super init])) {
+    from_ = to_ = NSNotFound;
     const auto& start =
         region->is_anchor_first ? region->anchor : region->focus;
     const auto& end = region->is_anchor_first ? region->focus : region->anchor;
@@ -183,6 +189,8 @@ extern "C" bool BlinkerSelectionDragActive() {
 
 - (instancetype)initWithStart:(BETextPosition*)start end:(BETextPosition*)end {
   if ((self = [super init])) {
+    from_ = start.textOffset;
+    to_ = end.textOffset;
     start_ = [start rect];
     end_ = [end rect];
   }
@@ -190,14 +198,21 @@ extern "C" bool BlinkerSelectionDragActive() {
 }
 
 - (BOOL)isEmpty {
+  if (from_ != NSNotFound && to_ != NSNotFound) {
+    return from_ == to_;
+  }
   return CGRectEqualToRect(start_, end_);
 }
 
 - (UITextPosition*)start {
-  return [[BETextPosition alloc] initWithRect:start_];
+  BETextPosition* position = [[BETextPosition alloc] initWithRect:start_];
+  position.textOffset = from_;
+  return position;
 }
 - (UITextPosition*)end {
-  return [[BETextPosition alloc] initWithRect:end_];
+  BETextPosition* position = [[BETextPosition alloc] initWithRect:end_];
+  position.textOffset = to_;
+  return position;
 }
 @end
 
@@ -974,6 +989,10 @@ extern "C" bool BlinkerSelectionDragActive() {
 
 - (BOOL)resignFirstResponder {
   BOOL result = [super resignFirstResponder];
+  if (result) {
+    _imeContext.reset();
+    _markedText.clear();
+  }
   if (!g_input_session_handoff && _view &&
       (result || _view->CanResignFirstResponderForTesting())) {
     _view->OnFirstResponderChanged();
@@ -1704,6 +1723,7 @@ extern "C" bool BlinkerSelectionDragActive() {
 
   CHECK(_view);
   _view->ImeFinishComposingText(false);
+  _imeContext.reset();
   _markedText.clear();
 }
 
@@ -2100,7 +2120,17 @@ extern "C" bool BlinkerSelectionDragActive() {
   if (!_view) {
     return;
   }
-  NSString* text = [UIPasteboard generalPasteboard].string;
+  // A rich selection can have both HTML and plain text representations.
+  // Ask for the concrete UTF-8 type before UIKit chooses a generic string.
+  UIPasteboard* board = [UIPasteboard generalPasteboard];
+  NSData* bytes = [[board dataForPasteboardType:@"public.utf8-plain-text"
+                                     inItemSet:nil] firstObject];
+  NSString* text = bytes ? [[NSString alloc] initWithData:bytes
+                                                 encoding:NSUTF8StringEncoding]
+                         : nil;
+  if (!text) {
+    text = board.string;
+  }
   if (text.length == 0) {
     return;
   }
@@ -2120,6 +2150,7 @@ extern "C" bool BlinkerSelectionDragActive() {
     [self becomeFirstResponder];
   }
   if ([self blinkHasActiveTextInput]) {
+    _imeContext.reset();
     _markedText.clear();
     _view->ImeCommitText(base::SysNSStringToUTF16(text),
                          gfx::Range::InvalidRange(), 0);
@@ -2779,8 +2810,37 @@ extern "C" bool BlinkerSelectionDragActive() {
   _view->StopAutoscroll();
 }
 
+- (const std::u16string*)blinkDocumentText {
+  const auto* state = [self editState];
+  if (!state || content::TextInputManager::IsPasswordLike(*state) ||
+      (state->flags & ui::TEXT_INPUT_FLAG_AUTOCOMPLETE_PASSWORD) ||
+      [self blinkIsCredentialField]) {
+    return nullptr;
+  }
+  if (_imeContext && _imeNode == state->node_id) {
+    return &_imeContext->value;
+  }
+  return state->value ? &*state->value : nullptr;
+}
+
+- (UITextRange*)blinkRangeFrom:(NSUInteger)from to:(NSUInteger)to {
+  auto* region = [self selectionRegion];
+  BETextRange* geometry = region ? [[BETextRange alloc] initWithRegion:region] : nil;
+  BETextPosition* start = [[BETextPosition alloc]
+      initWithRect:geometry ? [self caretRectForPosition:geometry.start] : CGRectZero];
+  BETextPosition* end = [[BETextPosition alloc]
+      initWithRect:geometry ? [self caretRectForPosition:geometry.end] : CGRectZero];
+  start.textOffset = from;
+  end.textOffset = to;
+  return [[BETextRange alloc] initWithStart:start end:end];
+}
+
 - (UITextRange*)markedTextRange {
-  return nil;
+  if (!_imeContext || ![self blinkDocumentText]) {
+    return nil;
+  }
+  return [self blinkRangeFrom:_imeContext->start
+                           to:_imeContext->start + _imeContext->length];
 }
 
 - (NSDictionary*)markedTextStyle {
@@ -2791,6 +2851,14 @@ extern "C" bool BlinkerSelectionDragActive() {
 }
 
 - (UITextPosition*)beginningOfDocument {
+  BETextPosition* position = [self blinkBeginningGeometry];
+  if ([self blinkDocumentText]) {
+    position.textOffset = 0;
+  }
+  return position;
+}
+
+- (BETextPosition*)blinkBeginningGeometry {
   if (auto bounds = [self textControlBounds]) {
     return [[BETextPosition alloc]
         initWithRect:CGRectMake(bounds->x(), bounds->y(), 1,
@@ -2800,6 +2868,14 @@ extern "C" bool BlinkerSelectionDragActive() {
 }
 
 - (UITextPosition*)endOfDocument {
+  BETextPosition* position = [self blinkEndGeometry];
+  if (const auto* value = [self blinkDocumentText]) {
+    position.textOffset = value->size();
+  }
+  return position;
+}
+
+- (BETextPosition*)blinkEndGeometry {
   if (auto bounds = [self textControlBounds]) {
     return [[BETextPosition alloc]
         initWithRect:CGRectMake(bounds->right(), bounds->bottom(), 1,
@@ -2825,14 +2901,20 @@ extern "C" bool BlinkerSelectionDragActive() {
     // If this insert was triggered by a key down event, forward it to the
     // renderer as kKeyDown. This ensures both keydown and keypress events
     // are dispatched to JavaScript with the correct text.
-    event->SetType(blink::WebInputEvent::Type::kKeyDown);
+    if (![self hasMarkedText]) {
+      event->SetType(blink::WebInputEvent::Type::kKeyDown);
+      _view->SendKeyEvent(*event);
+      return;
+    }
+    // The key accepting a candidate (e.g. space) is not the committed text.
+    event->windows_key_code = 0xE5;  // VKEY_PROCESSKEY
     _view->SendKeyEvent(*event);
-    return;
   }
   if (text.length == 0) {
     return;
   }
 
+  _imeContext.reset();
   _markedText.clear();
   _view->ImeCommitText(base::SysNSStringToUTF16(text),
                        gfx::Range::InvalidRange(), 0);
@@ -2855,6 +2937,16 @@ extern "C" bool BlinkerSelectionDragActive() {
   if (!start || !end) {
     return;
   }
+  if (const auto* value = [self blinkDocumentText]) {
+    if (start.textOffset != NSNotFound && end.textOffset != NSNotFound) {
+      if (start.textOffset >= 0 && end.textOffset >= start.textOffset &&
+          end.textOffset <= INT_MAX &&
+          static_cast<size_t>(end.textOffset) <= value->size()) {
+        _view->BlinkSetEditableSelection(start.textOffset, end.textOffset);
+      }
+      return;
+    }
+  }
   CGRect startRect = [start rect];
   CGRect endRect = [end rect];
   _view->host()->delegate()->SelectRange(
@@ -2863,6 +2955,16 @@ extern "C" bool BlinkerSelectionDragActive() {
 }
 
 - (UITextRange*)selectedTextRange {
+  if (const auto* value = [self blinkDocumentText]) {
+    if (_imeContext) {
+      return [self blinkRangeFrom:_imeContext->selection_start
+                               to:_imeContext->selection_end];
+    }
+    const auto& selection = [self editState]->selection;
+    if (selection.IsValid() && selection.GetMax() <= value->size()) {
+      return [self blinkRangeFrom:selection.GetMin() to:selection.GetMax()];
+    }
+  }
   auto* region = [self selectionRegion];
   if (region) {
     return [[BETextRange alloc] initWithRegion:region];
@@ -2871,9 +2973,16 @@ extern "C" bool BlinkerSelectionDragActive() {
   return nil;
 }
 - (nullable NSString*)textInRange:(UITextRange*)range {
-  // позиції тут це прямокутники а не зсуви символів (див. BETextPosition),
-  // довільний діапазон у підрядок не перевести
-  return nil;
+  const auto* value = [self blinkDocumentText];
+  BETextPosition* start = base::apple::ObjCCast<BETextPosition>(range.start);
+  BETextPosition* end = base::apple::ObjCCast<BETextPosition>(range.end);
+  if (!value || !start || !end || start.textOffset < 0 ||
+      end.textOffset < start.textOffset ||
+      static_cast<size_t>(end.textOffset) > value->size()) {
+    return nil;
+  }
+  return base::SysUTF16ToNSString(value->substr(
+      start.textOffset, end.textOffset - start.textOffset));
 }
 
 - (nullable NSString*)blinkTextBeforeCaret {
@@ -2899,17 +3008,50 @@ extern "C" bool BlinkerSelectionDragActive() {
     [self handleEditCommands:{"selectAll", "deleteBackward"}];
     return;
   }
-  if (!_view || text.length == 0) {
+  if (!_view) {
     return;
   }
+  gfx::Range replacement = gfx::Range::InvalidRange();
+  BETextPosition* start = base::apple::ObjCCast<BETextPosition>(range.start);
+  BETextPosition* end = base::apple::ObjCCast<BETextPosition>(range.end);
+  if (start && end && start.textOffset != NSNotFound && end.textOffset != NSNotFound) {
+    const auto* value = [self blinkDocumentText];
+    if (!value || start.textOffset < 0 || end.textOffset < start.textOffset ||
+        static_cast<size_t>(end.textOffset) > value->size()) {
+      return;
+    }
+    replacement = gfx::Range(start.textOffset, end.textOffset);
+  } else if (!text.length) {
+    return;
+  }
+  _imeContext.reset();
   _markedText.clear();
-  _view->ImeCommitText(base::SysNSStringToUTF16(text),
-                       gfx::Range::InvalidRange(), 0);
+  _view->ImeCommitText(base::SysNSStringToUTF16(text), replacement, 0);
 }
 
 - (void)setMarkedText:(nullable NSString*)markedText
         selectedRange:(NSRange)selectedRange {
-  _markedText = base::SysNSStringToUTF16(markedText);
+  if (!_view) {
+    return;
+  }
+  _markedText = base::SysNSStringToUTF16(markedText ?: @"");
+  selectedRange.location = std::min(selectedRange.location, markedText.length);
+  selectedRange.length = std::min(selectedRange.length,
+                                  markedText.length - selectedRange.location);
+  if (_markedText.empty()) {
+    _imeContext.reset();
+  } else if (const auto* value = [self blinkDocumentText]) {
+    const auto* state = [self editState];
+    if (!_imeContext && state->selection.IsValid() &&
+        state->selection.GetMax() <= value->size()) {
+      _imeNode = state->node_id;
+      _imeContext = content::IOSImeContext{*value, state->selection.GetMin(),
+                                          state->selection.length(), 0, 0};
+    }
+    if (_imeContext) {
+      _imeContext->Update(_markedText, selectedRange.location, selectedRange.length);
+    }
+  }
   std::vector<ui::ImeTextSpan> imeTextSpans;
   if (_markedText.length() > 0) {
     ui::ImeTextSpan span;
@@ -2936,19 +3078,41 @@ extern "C" bool BlinkerSelectionDragActive() {
                                     toPosition:(UITextPosition*)toPosition {
   BETextPosition* start = base::apple::ObjCCast<BETextPosition>(fromPosition);
   BETextPosition* end = base::apple::ObjCCast<BETextPosition>(toPosition);
+  if (start && end && start.textOffset != NSNotFound &&
+      end.textOffset != NSNotFound && start.textOffset > end.textOffset) {
+    return [[BETextRange alloc] initWithStart:end end:start];
+  }
   return start && end ? [[BETextRange alloc] initWithStart:start end:end] : nil;
 }
 
 - (nullable UITextPosition*)positionFromPosition:(UITextPosition*)position
                                           offset:(NSInteger)offset {
-  return position;
+  BETextPosition* origin = base::apple::ObjCCast<BETextPosition>(position);
+  const auto* value = [self blinkDocumentText];
+  if (!value || !origin || origin.textOffset == NSNotFound) {
+    return offset == 0 ? position : nil;
+  }
+  auto next = content::IOSImeContext::Move(origin.textOffset, offset, value->size());
+  if (!next) {
+    return nil;
+  }
+  BETextPosition* result = [[BETextPosition alloc] initWithRect:origin.rect];
+  result.textOffset = *next;
+  return result;
 }
 
 - (nullable UITextPosition*)positionFromPosition:(UITextPosition*)position
                                      inDirection:
                                          (UITextLayoutDirection)direction
                                           offset:(NSInteger)offset {
-  return position;
+  if (direction == UITextLayoutDirectionUp || direction == UITextLayoutDirectionDown) {
+    return offset == 0 ? position : nil;
+  }
+  if (direction == UITextLayoutDirectionLeft && offset == NSIntegerMin) {
+    return nil;
+  }
+  return [self positionFromPosition:position
+                             offset:direction == UITextLayoutDirectionLeft ? -offset : offset];
 }
 
 - (NSComparisonResult)comparePosition:(UITextPosition*)position
@@ -2957,6 +3121,12 @@ extern "C" bool BlinkerSelectionDragActive() {
   BETextPosition* second = base::apple::ObjCCast<BETextPosition>(other);
   if (!first || !second) {
     return NSOrderedSame;
+  }
+  if (first.textOffset != NSNotFound && second.textOffset != NSNotFound) {
+    if (first.textOffset == second.textOffset) {
+      return NSOrderedSame;
+    }
+    return first.textOffset < second.textOffset ? NSOrderedAscending : NSOrderedDescending;
   }
   CGRect a = [first rect];
   CGRect b = [second rect];
@@ -2970,7 +3140,12 @@ extern "C" bool BlinkerSelectionDragActive() {
 
 - (NSInteger)offsetFromPosition:(UITextPosition*)from
                      toPosition:(UITextPosition*)toPosition {
-  return 0;
+  BETextPosition* a = base::apple::ObjCCast<BETextPosition>(from);
+  BETextPosition* b = base::apple::ObjCCast<BETextPosition>(toPosition);
+  if (!a || !b || a.textOffset == NSNotFound || b.textOffset == NSNotFound) {
+    return 0;
+  }
+  return b.textOffset - a.textOffset;
 }
 
 - (nullable UITextPosition*)positionWithinRange:(UITextRange*)range
@@ -3148,6 +3323,13 @@ extern "C" bool BlinkerSelectionDragActive() {
 
 - (void)onUpdateTextInputState:(const ui::mojom::TextInputState&)state
                     withBounds:(CGRect)bounds {
+  if (state.type == ui::TextInputType::TEXT_INPUT_TYPE_NONE ||
+      (_imeContext && (state.node_id != _imeNode ||
+                       content::TextInputManager::IsPasswordLike(state) ||
+                       (state.flags & ui::TEXT_INPUT_FLAG_AUTOCOMPLETE_PASSWORD)))) {
+    _imeContext.reset();
+    _markedText.clear();
+  }
   NSString* previousContentType =
       [_extendedTextInputTraits.textContentType copy];
   const BOOL traitsChanged =
@@ -3165,7 +3347,7 @@ extern "C" bool BlinkerSelectionDragActive() {
     const BOOL autocapChanged = autocap != _blinkAppliedAutocap;
     if (!self.isFirstResponder) {
       _blinkAppliedAutocap = autocap;
-    } else if (traitsChanged || (autocapChanged && ![self hasMarkedText])) {
+    } else if ((traitsChanged || autocapChanged) && ![self hasMarkedText]) {
       // reload обірвав би композицію
       _blinkAppliedAutocap = autocap;
       [self reloadInputViews];
