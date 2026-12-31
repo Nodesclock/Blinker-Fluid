@@ -10,6 +10,7 @@
 #include <algorithm>
 
 #include "base/apple/foundation_util.h"
+#include "base/auto_reset.h"
 #include "base/strings/sys_string_conversions.h"
 #include "content/browser/renderer_host/blinker_selection_geometry.h"
 #import "content/browser/renderer_host/blinker_selection_overlay.h"
@@ -24,6 +25,8 @@
 #include "ui/events/base_event_utils.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/events/event_constants.h"
+#include "ui/events/keycodes/dom/dom_code.h"
+#include "ui/events/keycodes/dom/dom_key.h"
 #include "ui/events/keycodes/dom/keycode_converter.h"
 #include "ui/events/keycodes/keyboard_code_conversion.h"
 #include "ui/gfx/geometry/point_conversions.h"
@@ -311,7 +314,9 @@ extern "C" bool BlinkerSelectionDragActive() {
 - (void)updateLegacyTextInteraction;
 @end
 
-@implementation RenderWidgetUIView
+@implementation RenderWidgetUIView {
+  bool _forwardingHardwarePress;
+}
 @synthesize tokenizer;
 
 - (instancetype)initWithWidget:
@@ -2340,6 +2345,7 @@ extern "C" bool BlinkerSelectionDragActive() {
     [super pressesBegan:unhandled withEvent:event];
   }
   if (textInputPresses.count > 0) {
+    base::AutoReset<bool> forwarding(&_forwardingHardwarePress, true);
     [super pressesBegan:textInputPresses withEvent:event];
   }
 }
@@ -2831,6 +2837,24 @@ extern "C" bool BlinkerSelectionDragActive() {
 
 - (void)insertText:(NSString*)text {
   CHECK(_view);
+  // Let the page handle Search as Enter instead of committing a line break.
+  if (!_currentKeyDownEvent && !_forwardingHardwarePress && ![self hasMarkedText] &&
+      self.returnKeyType == UIReturnKeySearch &&
+      ([text isEqualToString:@"\n"] || [text isEqualToString:@"\r"])) {
+    using Type = blink::WebInputEvent::Type;
+    for (Type type : {Type::kKeyDown, Type::kKeyUp}) {
+      blink::WebKeyboardEvent key(type, 0, ui::EventTimeForNow());
+      key.windows_key_code = ui::VKEY_RETURN;
+      key.dom_code = static_cast<int>(ui::DomCode::ENTER);
+      key.dom_key = static_cast<int>(ui::DomKey::ENTER);
+      if (type == Type::kKeyDown) {
+        key.text[0] = key.unmodified_text[0] = u'\r';
+      }
+      input::NativeWebKeyboardEvent event(key, _view->GetNativeView());
+      _view->SendKeyEvent(event);
+    }
+    return;
+  }
   if (auto event = std::exchange(_currentKeyDownEvent, std::nullopt)) {
     // If this insert was triggered by a key down event, forward it to the
     // renderer as kKeyDown. This ensures both keydown and keypress events
