@@ -3274,6 +3274,14 @@ static UIColor* BlinkMonogramColor(NSString* seed) {
                          alpha:1.0];
 }
 
+static NSString* BlinkMonogramLetter(NSString* title, NSString* fallback) {
+  if (!title.length) {
+    return fallback;
+  }
+  NSRange first = [title rangeOfComposedCharacterSequenceAtIndex:0];
+  return [[title substringWithRange:first] uppercaseString];
+}
+
 // Одноколірна копія шаблонного значка. imageWithTintColor є лише з iOS 13.
 static UIImage* BlinkTintedImage(UIImage* image, UIColor* color) {
   if (!image) {
@@ -3305,9 +3313,7 @@ static UIImage* BlinkMonogramImage(NSString* title, CGFloat side) {
     UIGraphicsEndImageContext();
     return neutral;
   }
-  NSString* letter = title.length
-                         ? [[title substringToIndex:1] uppercaseString]
-                         : @"?";
+  NSString* letter = BlinkMonogramLetter(title, @"?");
   UIGraphicsBeginImageContextWithOptions(CGSizeMake(side, side), NO, 0);
   [BlinkMonogramColor(title) setFill];
   [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side)
@@ -3482,8 +3488,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   const BOOL hasImage = preview.size.width > 0;
   self.preview.image = hasImage ? preview : nil;
   self.placeholderLetter.hidden = hasImage;
-  self.placeholderLetter.text =
-      title.length ? [[title substringToIndex:1] uppercaseString] : @"";
+  self.placeholderLetter.text = BlinkMonogramLetter(title, @"");
   // Приспана вкладка ще не завантажена, тож її знімок тьмяніший.
   self.preview.alpha = state == BlinkTabStateSleeping ? 0.55 : 1.0;
   self.preview.layer.borderWidth = current ? 2.5 : 0.5;
@@ -3947,8 +3952,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   for (NSDictionary* link in links) {
     UIButton* button = [UIButton buttonWithType:UIButtonTypeSystem];
     NSString* title = link[@"title"] ?: BlinkL(@"Site");
-    NSString* initial =
-        title.length ? [[title substringToIndex:1] uppercaseString] : @"•";
+    NSString* initial = BlinkMonogramLetter(title, @"•");
     button.backgroundColor = UIColor.clearColor;
     button.accessibilityIdentifier = link[@"url"];
     button.tag = index++;
