@@ -1953,6 +1953,21 @@ content::Shell* KeyWindowShell() {
   return nullptr;
 }
 
+content::Shell* TabToKeepDuringDiscard() {
+  if (auto* key = KeyWindowShell()) {
+    return key;
+  }
+  // The visible tab can lose key status during an app switch.
+  const auto tabs = content::Shell::windows();
+  for (content::Shell* tab : tabs) {
+    UIWindow* window = tab->window().Get();
+    if (window && !window.hidden) {
+      return tab;
+    }
+  }
+  return tabs.empty() ? nullptr : tabs.front().get();
+}
+
 }  // namespace
 
 namespace {
@@ -2126,10 +2141,7 @@ extern "C" void BlinkNoteTabActivated(content::Shell* shell) {
 extern "C" void BlinkDiscardIdleBackgroundTabs(void) {
   std::map<content::Shell*, double>& times = TabLastActiveTime();
   const double now = CFAbsoluteTimeGetCurrent();
-  content::Shell* keep = KeyWindowShell();
-  if (!keep && !content::Shell::windows().empty()) {
-    keep = content::Shell::windows().front();
-  }
+  content::Shell* keep = TabToKeepDuringDiscard();
 
   // Викидаєм записи закритих вкладок, щоб не розіменувати звільнений Shell.
   std::map<content::Shell*, double> live;
@@ -2186,13 +2198,8 @@ extern "C" void BlinkDiscardBackgroundTabs(content::Shell* keep) {
   }
   // Без `keep` лишається видима вкладка. З першою в списку посилання, відкрите
   // у фоні, перезавантажувало сторінку, на якій людина лишилась.
-  if (!keep) {
-    keep = KeyWindowShell();
-  }
-  if (!keep) {
-    keep = content::Shell::windows().front();
-  }
-  BlinkDiscardBackgroundTabsExcept(keep, /*proactive=*/true);
+  BlinkDiscardBackgroundTabsExcept(keep ? keep : TabToKeepDuringDiscard(),
+                                   /*proactive=*/true);
 }
 
 // Тиск пам'яті. Тут поріг кількості вкладок не діє, бо інакше jetsam вб'є всі
@@ -2201,19 +2208,8 @@ extern "C" void BlinkDiscardBackgroundTabsUnderPressure(void) {
   if (content::Shell::windows().size() < 2) {
     return;
   }
-  content::Shell* keep = nullptr;
-  for (content::Shell* candidate : content::Shell::windows()) {
-    UIWindow* window = candidate->window().Get();
-    if (window && window.isKeyWindow) {
-      keep = candidate;
-      break;
-    }
-  }
-  if (!keep) {
-    keep = content::Shell::windows().front();
-  }
   BLINKER_DIAG("TAB_LIFECYCLE: memory pressure -> shedding background tabs");
-  BlinkDiscardBackgroundTabsExcept(keep, /*proactive=*/false);
+  BlinkDiscardBackgroundTabsExcept(TabToKeepDuringDiscard(), /*proactive=*/false);
 }
 
 // Перед window.close(). Якщо закривається вкладка ключового вікна, спершу
