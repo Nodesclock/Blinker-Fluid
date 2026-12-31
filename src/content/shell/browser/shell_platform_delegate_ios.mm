@@ -3801,6 +3801,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   UITextField* _search;
   UIStackView* _shortcutGrid;
   UITableView* _suggestions;
+  NSLayoutConstraint* _suggestionHeight;
   NSArray<NSString*>* _suggestionTitles;
   NSURLSessionDataTask* _suggestionTask;
   int64_t _suggestionGeneration;
@@ -4258,6 +4259,9 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField*)textField {
+  if (textField.markedTextRange) {
+    return NO;
+  }
   [textField resignFirstResponder];
   if (self.onNavigate && textField.text.length) {
     self.onNavigate(textField.text);
@@ -4289,18 +4293,21 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
   _suggestions.hidden = YES;
   _suggestions.translatesAutoresizingMaskIntoConstraints = NO;
   [self addSubview:_suggestions];
+  _suggestions.rowHeight = 44;
+  _suggestionHeight = [_suggestions.heightAnchor constraintEqualToConstant:0];
   [NSLayoutConstraint activateConstraints:@[
     [_suggestions.leadingAnchor constraintEqualToAnchor:_search.leadingAnchor],
     [_suggestions.trailingAnchor
         constraintEqualToAnchor:_search.trailingAnchor],
     [_suggestions.topAnchor constraintEqualToAnchor:_search.bottomAnchor
                                            constant:8],
-    [_suggestions.heightAnchor constraintLessThanOrEqualToConstant:220],
+    _suggestionHeight,
   ]];
   return _suggestions;
 }
 
 - (void)hideSuggestions {
+  ++_suggestionGeneration;
   _suggestionTitles = nil;
   [_suggestionTask cancel];
   _suggestionTask = nil;
@@ -4321,7 +4328,7 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
     [self hideSuggestions];
     return;
   }
-  if (term.length < 2) {
+  if (_search.markedTextRange || term.length < 2) {
     [self hideSuggestions];
     return;
   }
@@ -4331,8 +4338,8 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
     return;
   }
 
-  NSString* escaped = [term stringByAddingPercentEncodingWithAllowedCharacters:
-                                [NSCharacterSet URLQueryAllowedCharacterSet]];
+  NSString* escaped = base::SysUTF8ToNSString(
+      base::EscapeQueryParamValue(base::SysNSStringToUTF8(term), false));
   NSURL* url =
       [NSURL URLWithString:[NSString stringWithFormat:@"%s%@", engine.suggest,
                                                       escaped ?: @""]];
@@ -4341,8 +4348,8 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
     return;
   }
 
-  const int64_t generation = ++_suggestionGeneration;
-  [_suggestionTask cancel];
+  [self hideSuggestions];
+  const int64_t generation = _suggestionGeneration;
   __weak BlinkerStartPageView* weakSelf = self;
   _suggestionTask = [BlinkNativeSession()
         dataTaskWithURL:url
@@ -4380,6 +4387,8 @@ typedef NS_ENUM(NSInteger, BlinkTabState) {
 - (void)showSuggestions:(NSArray<NSString*>*)titles {
   _suggestionTitles = titles;
   UITableView* table = [self suggestionTable];
+  _suggestionHeight.constant = MIN(titles.count, 5u) * table.rowHeight;
+  table.contentOffset = CGPointZero;
   table.hidden = titles.count == 0;
   [self bringSubviewToFront:table];
   [table reloadData];
@@ -8479,6 +8488,9 @@ NSString* BlinkerExtensionURL(const std::string& id,
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField*)field {
+  if (field.markedTextRange) {
+    return NO;
+  }
   [_urlField resignFirstResponder];
   [self openUserInput:field.text];
   return YES;
