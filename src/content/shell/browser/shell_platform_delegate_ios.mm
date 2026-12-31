@@ -7376,7 +7376,11 @@ BlinkExtensionShortcutTargets() {
     NSValue* end = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
     const CGRect overlap = CGRectIntersection(
         window.bounds, [window convertRect:end.CGRectValue fromWindow:nil]);
-    height = CGRectIsNull(overlap) ? 0 : overlap.size.height;
+    if (!CGRectIsEmpty(overlap) &&
+        CGRectGetMaxY(overlap) >= CGRectGetMaxY(window.bounds) - 1 &&
+        overlap.size.width >= window.bounds.size.width - 1) {
+      height = overlap.size.height;
+    }
   }
   // Низька смужка від фізичної клавіатури не рахується.
   if (height < 150) {

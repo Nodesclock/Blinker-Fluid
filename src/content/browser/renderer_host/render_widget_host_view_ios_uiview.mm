@@ -372,16 +372,14 @@ extern "C" bool BlinkerSelectionDragActive() {
   }
 }
 
-- (CGFloat)keyboardHeightFromNotification:(NSNotification*)notification {
+- (CGRect)keyboardOverlapFromNotification:(NSNotification*)notification {
   NSValue* frameValue = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
   if (!frameValue || !self.window) {
-    return 0;
+    return CGRectZero;
   }
   CGRect keyboardFrameInWindow =
       [self.window convertRect:[frameValue CGRectValue] fromWindow:nil];
-  CGRect overlap =
-      CGRectIntersection(self.window.bounds, keyboardFrameInWindow);
-  return CGRectIsNull(overlap) ? 0 : overlap.size.height;
+  return CGRectIntersection(self.window.bounds, keyboardFrameInWindow);
 }
 
 - (BOOL)isAccessoryBarOnlyHeight:(CGFloat)height {
@@ -702,7 +700,19 @@ extern "C" bool BlinkerSelectionDragActive() {
     return;
   }
 
-  CGFloat height = [self keyboardHeightFromNotification:notification];
+  const CGRect overlap = [self keyboardOverlapFromNotification:notification];
+  const CGFloat height = overlap.size.height;
+  const CGRect bounds = self.window.bounds;
+  // A floating keyboard is visible but does not reserve a bottom inset.
+  if (height > kRealKeyboardMinHeight &&
+      (CGRectGetMaxY(overlap) < CGRectGetMaxY(bounds) - 1 ||
+       overlap.size.width < bounds.size.width - 1)) {
+    g_pending_keyboard_height = 0;
+    g_last_keyboard_height = 0;
+    g_keyboard_state = BlinkKeyboardVisible;
+    [self resetFocusedInputRelocation];
+    return;
+  }
   NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
   if (fabs(height - g_last_keyboard_height) < 4 &&
       now - g_last_keyboard_notification_time < 0.250) {
